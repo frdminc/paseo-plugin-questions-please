@@ -47,6 +47,18 @@ describe("waitingQueue", () => {
     ]);
     assert.deepEqual(ids(queue), ["a", "b", "undated"]);
   });
+
+  it("orders waiting agents across multiple hosts and breaks timestamp ties by serverId then id", () => {
+    const queue = waitingQueue([
+      agent("same-id", { serverId: "srv-b", attentionTimestamp: "2026-10-30T10:00:00Z" }),
+      agent("same-id", { serverId: "srv-a", attentionTimestamp: "2026-10-30T10:00:00Z" }),
+      agent("earliest", { serverId: "srv-c", attentionTimestamp: "2026-10-30T09:00:00Z" }),
+    ]);
+    assert.deepEqual(
+      queue.map((a) => `${a.serverId}:${a.id}`),
+      ["srv-c:earliest", "srv-a:same-id", "srv-b:same-id"],
+    );
+  });
 });
 
 describe("nextAfter", () => {

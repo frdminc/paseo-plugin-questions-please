@@ -48,9 +48,12 @@ paseo plugin logs questions-please
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `shared/queue.ts`         | Which agents are in the queue and the cycle order. Add a bucket here to cycle through more than `needs_input`. |
 | `shared/shortcut.ts`      | The key combination: what can be bound, matching, parsing a stored value, display text.                        |
-| `client/jump.tsx`         | The one screen every entry point opens. Navigation is only handed to screens.                                  |
+| `client/jump.tsx`         | The one screen every entry point opens. Reads all online hosts and navigates across hosts.                     |
+| `client/hosts.ts`         | Feature-detected multi-host discovery (`useHosts()` + `getPaseoClient(serverId)`) with single-host fallback.   |
+| `client/directory.ts`     | Paginated agent listing across one or all online hosts with partial-failure resilience.                        |
+| `client/cursor.ts`        | Fleet-wide cycle cursor shared across plugin instances in the same window.                                     |
 | `client/web.ts`           | The `keydown` listener, the combo recorder and the `localStorage` binding. Plugins have no keybinding API.     |
-| `client/sidebar-item.tsx` | Sidebar row with a live waiting count.                                                                         |
+| `client/sidebar-item.tsx` | Sidebar row with a live waiting count aggregated across all online hosts.                                      |
 | `client/settings.tsx`     | Settings screen to record or reset the shortcut.                                                               |
 
 MIT licensed.

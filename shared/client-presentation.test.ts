@@ -109,11 +109,18 @@ function render(api: Web, count: number | null, surface0 = "#181b19") {
       "./web": api,
       "../shared/queue": {},
       "./directory": {},
+      "./hosts": {
+        useOnlineHosts: () => ({
+          targets: [{ serverId: "local", label: "Local", paseo: {} }],
+          hostsKey: "local",
+        }),
+      },
       "./jump": { JUMP_SCREEN_ID: "jump" },
     },
   );
   let opened: { screenId: string } | undefined;
   const row = NextQuestionItem({
+    host: { id: "local", label: "Local" },
     theme: { colors: { surface0, foregroundMuted: "#888888" } },
     openScreen: (target: { screenId: string }) => {
       opened = target;

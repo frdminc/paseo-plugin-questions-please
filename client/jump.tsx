@@ -4,21 +4,27 @@ import { useEffect, useRef } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { nextAfter, queueKey, waitingQueue } from "../shared/queue";
 import { getCursor, setCursor } from "./cursor";
-import { readAllAgents } from "./directory";
+import { readAllHostsAgents } from "./directory";
+import { useOnlineHosts } from "./hosts";
 
 export const JUMP_SCREEN_ID = "jump";
 
 /**
  * Every entry point (shortcut, Command Center, sidebar row) opens this screen. Navigation is
- * handed only to screens, so the screen reads the queue, opens the target agent, and the route
- * change replaces it. `params.n` is a fresh value per invocation so the screen remounts and
- * re-reads even when it was already showing "nothing waiting".
+ * handed only to screens, so the screen reads the queue across all online hosts, opens the
+ * target agent on its host, and the route change replaces it. `params.n` is a fresh value per
+ * invocation so the screen remounts and re-reads even when it was already showing "nothing
+ * waiting".
  */
 export function JumpScreen({ params, navigation, host, theme, layout }: PluginScreenProps) {
   const paseo = usePaseo();
+  const { targets, hostsKey } = useOnlineHosts(host, paseo);
   const queue = useQuery({
-    queryKey: ["questions-please", host.id, params.n ?? ""],
-    queryFn: async ({ signal }) => waitingQueue(await readAllAgents(paseo, signal)),
+    queryKey: ["questions-please", hostsKey, params.n ?? ""],
+    queryFn: async ({ signal }) => {
+      const { agents, failedLabels } = await readAllHostsAgents(targets, signal);
+      return { queue: waitingQueue(agents), failedLabels };
+    },
     enabled: Boolean(navigation),
     retry: false,
     gcTime: 0,
@@ -26,19 +32,25 @@ export function JumpScreen({ params, navigation, host, theme, layout }: PluginSc
     refetchOnWindowFocus: false,
   });
   const opened = useRef(false);
-  const target = queue.data ? nextAfter(queue.data, getCursor(host.id)) : null;
+  const target = queue.data ? nextAfter(queue.data.queue, getCursor()) : null;
 
   useEffect(() => {
     if (!navigation || !target || opened.current) return;
     opened.current = true;
-    setCursor(host.id, queueKey(target));
-    navigation.openAgent({ agentId: target.id, serverId: host.id });
-  }, [navigation, target, host.id]);
+    setCursor(queueKey(target));
+    navigation.openAgent({ agentId: target.id, serverId: target.serverId });
+  }, [navigation, target]);
 
+  const failedLabels = queue.data?.failedLabels ?? [];
   let message: string | null = null;
   if (!navigation) message = "Update Paseo to jump between agents from a plugin.";
   else if (queue.error) message = queue.error.message;
-  else if (queue.data && !target) message = "No agent is waiting for your input.";
+  else if (queue.data && !target) {
+    message =
+      failedLabels.length > 0
+        ? `No agent is waiting for your input (could not reach ${failedLabels.join(", ")}).`
+        : "No agent is waiting for your input.";
+  }
 
   return (
     <View
@@ -58,7 +70,7 @@ export function JumpScreen({ params, navigation, host, theme, layout }: PluginSc
       >
         {message ?? "Opening the next waiting agent…"}
       </Text>
-      {queue.error && (
+      {(queue.error || (queue.data && !target && failedLabels.length > 0)) && (
         <Pressable
           accessibilityRole="button"
           onPress={() => void queue.refetch()}

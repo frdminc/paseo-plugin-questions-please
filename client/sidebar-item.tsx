@@ -6,20 +6,28 @@ import { Text, View } from "react-native";
 import { formatCombo } from "../shared/shortcut";
 import { isMac, readCombo, shortcutsSupported, subscribeCombo } from "./web";
 import { waitingQueue } from "../shared/queue";
-import { readAllAgents } from "./directory";
+import { readAllHostsAgents } from "./directory";
+import { useOnlineHosts } from "./hosts";
 import { JUMP_SCREEN_ID } from "./jump";
 
-const COUNT_KEY = ["questions-please", "count"] as const;
+const COUNT_KEY_PREFIX = ["questions-please", "count"] as const;
 const REFRESH_DEBOUNCE_MS = 400;
 const BACKSTOP_MS = 30_000;
 
-/** How many agents are waiting. Daemon updates trigger a re-read; a slow poll backs them up. */
-function useWaitingCount(): number | null {
+/**
+ * How many agents are waiting across all online hosts. Daemon updates on any host trigger a
+ * re-read; a slow poll backs them up.
+ */
+function useWaitingCount(host: { id: string; label: string }): number | null {
   const paseo = usePaseo();
+  const { targets, hostsKey } = useOnlineHosts(host, paseo);
   const queryClient = useQueryClient();
   const count = useQuery({
-    queryKey: COUNT_KEY,
-    queryFn: async ({ signal }) => waitingQueue(await readAllAgents(paseo, signal)).length,
+    queryKey: [...COUNT_KEY_PREFIX, hostsKey],
+    queryFn: async ({ signal }) => {
+      const { agents } = await readAllHostsAgents(targets, signal);
+      return waitingQueue(agents).length;
+    },
     refetchInterval: BACKSTOP_MS,
     staleTime: REFRESH_DEBOUNCE_MS,
   });
@@ -27,39 +35,45 @@ function useWaitingCount(): number | null {
   useEffect(() => {
     const lifetime = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let release: (() => Promise<void>) | undefined;
+    const releases: Array<() => Promise<void>> = [];
     const refresh = () => {
       clearTimeout(timer);
       timer = setTimeout(
-        () => void queryClient.invalidateQueries({ queryKey: COUNT_KEY }),
+        () => void queryClient.invalidateQueries({ queryKey: COUNT_KEY_PREFIX }),
         REFRESH_DEBOUNCE_MS,
       );
     };
-    void paseo.agents
-      .list({ subscribe: {}, signal: lifetime.signal })
-      .then(async ({ subscription }) => {
-        if (lifetime.signal.aborted) {
-          await subscription.release();
-          return;
-        }
-        release = () => subscription.release();
-        subscription.subscribe({
-          snapshot: refresh,
-          update: (message) => {
-            if (message.type === "agent_update") refresh();
-          },
+    for (const target of targets) {
+      void target.paseo.agents
+        .list({ subscribe: {}, signal: lifetime.signal })
+        .then(async ({ subscription }) => {
+          if (lifetime.signal.aborted) {
+            await subscription.release();
+            return;
+          }
+          releases.push(() => subscription.release());
+          subscription.subscribe({
+            snapshot: refresh,
+            update: (message) => {
+              if (message.type === "agent_update") refresh();
+            },
+          });
+        })
+        .catch((error: unknown) => {
+          if (!lifetime.signal.aborted) {
+            console.error(
+              `questions-please: agent observation failed on ${target.label}`,
+              error,
+            );
+          }
         });
-      })
-      .catch((error: unknown) => {
-        if (!lifetime.signal.aborted)
-          console.error("questions-please: agent observation failed", error);
-      });
+    }
     return () => {
       lifetime.abort();
       clearTimeout(timer);
-      void release?.().catch(() => {});
+      for (const release of releases) void release().catch(() => {});
     };
-  }, [paseo, queryClient]);
+  }, [targets, queryClient]);
 
   return count.data ?? null;
 }
@@ -68,8 +82,13 @@ function shortcutLabel(): string {
   return shortcutsSupported ? formatCombo(readCombo(), isMac) : "";
 }
 
-export function NextQuestionItem({ currentScreen, openScreen, theme }: PluginSidebarItemProps) {
-  const count = useWaitingCount();
+export function NextQuestionItem({
+  host,
+  currentScreen,
+  openScreen,
+  theme,
+}: PluginSidebarItemProps) {
+  const count = useWaitingCount(host ?? { id: "", label: "" });
   const shortcut = useSyncExternalStore(subscribeCombo, shortcutLabel, () => "");
   // Match Better Paseo Tasks' status palette, which is brighter than statusWarning.
   const rgb = theme.colors.surface0.match(/^#([0-9a-f]{6})/i)?.[1];

@@ -10,6 +10,7 @@ export type WaitingBucket = "needs_input";
 /** The subset of a Paseo agent snapshot the queue reads. */
 export interface QueueAgent {
   id: string;
+  serverId?: string;
   workspaceId?: string | null;
   archivedAt?: string | null;
   attentionReason?: "finished" | "error" | "permission" | null;
@@ -27,20 +28,28 @@ const MATCHERS: Record<WaitingBucket, (agent: QueueAgent) => boolean> = {
 
 export const ENABLED_BUCKETS: readonly WaitingBucket[] = ["needs_input"];
 
-/** Total order of the queue: longest waiting first, ties broken by id. */
+/** Total order of the queue: longest waiting first, ties broken by serverId then id. */
 export interface QueueKey {
   time: number;
+  serverId?: string;
   id: string;
 }
 
 export function queueKey(agent: QueueAgent): QueueKey {
   const time = Date.parse(agent.attentionTimestamp ?? "");
   // An agent with no timestamp sorts after every dated one.
-  return { time: Number.isFinite(time) ? time : Number.POSITIVE_INFINITY, id: agent.id };
+  return {
+    time: Number.isFinite(time) ? time : Number.POSITIVE_INFINITY,
+    ...(agent.serverId !== undefined ? { serverId: agent.serverId } : {}),
+    id: agent.id,
+  };
 }
 
 function compareKeys(a: QueueKey, b: QueueKey): number {
   if (a.time !== b.time) return a.time < b.time ? -1 : 1;
+  const aServer = a.serverId ?? "";
+  const bServer = b.serverId ?? "";
+  if (aServer !== bServer) return aServer < bServer ? -1 : 1;
   if (a.id === b.id) return 0;
   return a.id < b.id ? -1 : 1;
 }

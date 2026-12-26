@@ -30,7 +30,7 @@ left on desktop and web. These hide when no agents are waiting.
 - Agent tabs only. Terminals, finished agents and failed agents are not included.
 - The shortcut binding is saved per browser or app, not per daemon. Escape while recording also leaves the settings page, because Paseo handles Escape first.
 - Installed on several daemons, only one handles the shortcut in a given window.
-- Plugin Command Center items need a selected host, so the item is missing on the Open Project screen.
+- Plugin Command Center items are scoped by Paseo to the selected host, so the item is missing on the Open Project screen and on connected hosts where this plugin is not installed (the sidebar row still aggregates and jumps across all online hosts from a single installation).
 
 ## Develop
 

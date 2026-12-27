@@ -8,12 +8,12 @@
     "paseo-plugin",
     "shortcut"
   ],
-  "homepage": "https://github.com/djbclark/paseo-plugin-questions-please#readme",
-  "bugs": "https://github.com/djbclark/paseo-plugin-questions-please/issues",
+  "homepage": "https://github.com/frdminc/paseo-plugin-questions-please#readme",
+  "bugs": "https://github.com/frdminc/paseo-plugin-questions-please/issues",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/djbclark/paseo-plugin-questions-please.git"
+    "url": "git+https://github.com/frdminc/paseo-plugin-questions-please.git"
   },
   "files": [
     "paseo-plugin.json",

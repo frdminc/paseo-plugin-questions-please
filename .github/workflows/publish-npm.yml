@@ -1,0 +1,107 @@
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview publication with npm publish --dry-run (no registry write)
+        type: boolean
+        default: true
+      canary_version:
+        description: "Optional canary version to stamp and publish to dist-tag canary (e.g. 0.2.1-canary.0)"
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: npm-publish-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Typecheck and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.20.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  publish:
+    name: Publish package (OIDC)
+    needs: verify
+    # Trusted publishing requires a GitHub-hosted runner; never move this job to a self-hosted runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Require main for manual runs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REF: ${{ github.ref }}
+        run: test "$REF" = "refs/heads/main"
+      - name: Require tag on main matching package.json version
+        if: github.event_name == 'push'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          pkg_version="$(node -p "require('./package.json').version")"
+          test "$RELEASE_TAG" = "v${pkg_version}"
+      # Omit registry-url so setup-node does not write an empty NODE_AUTH_TOKEN placeholder that blocks OIDC.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.20.0"
+          package-manager-cache: false
+      # Pin npm 11.x (>=11.5.1 for OIDC; <12 to avoid npm 12 global self-install sigstore regression).
+      - name: Install npm with trusted publishing support
+        run: npm install --global npm@11.21.0
+      - name: Validate and stamp optional canary version
+        if: github.event_name == 'workflow_dispatch' && inputs.canary_version != ''
+        env:
+          CANARY_VERSION: ${{ inputs.canary_version }}
+        run: |
+          set -euo pipefail
+          case "$CANARY_VERSION" in
+            *[!0-9A-Za-z.-]*|""|*-) echo "::error::Invalid canary_version: $CANARY_VERSION" >&2; exit 1 ;;
+            *-canary.*) ;;
+            *) echo "::error::canary_version must contain -canary. (e.g. 0.2.1-canary.0)" >&2; exit 1 ;;
+          esac
+          npm version "$CANARY_VERSION" --no-git-tag-version
+      - name: Publish to npm
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CANARY_VERSION: ${{ inputs.canary_version }}
+        run: |
+          set -euo pipefail
+          args=(publish --access public --provenance)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$CANARY_VERSION" ]; then
+              args+=(--tag canary)
+            elif [ "$DRY_RUN" != "true" ]; then
+              echo "::error::Manual non-dry-run publish requires canary_version (push a v* tag for stable releases)" >&2
+              exit 1
+            fi
+            if [ "$DRY_RUN" = "true" ]; then
+              args+=(--dry-run)
+            fi
+          fi
+          npm "${args[@]}"

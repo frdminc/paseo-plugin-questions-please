@@ -330,6 +330,75 @@ describe("multi-host agent aggregation", () => {
     );
   });
 
+  it("falls back when includeBackground is gated on older hosts and honors abort during stalled workspace list", async () => {
+    const dir = load<DirectoryMod>("client/directory.ts", {
+      "../shared/queue": queue,
+    });
+    const seenFilters: unknown[] = [];
+    const olderHostApi = {
+      agents: {
+        list: async () => ({
+          entries: [
+            {
+              agent: {
+                id: "worker-1",
+                workspaceId: "ws-ok",
+                pendingPermissions: [{}],
+              },
+            },
+          ],
+          pageInfo: { hasMore: false, nextCursor: null },
+        }),
+      },
+      workspaces: {
+        list: async (opts: { filter?: { includeBackground?: boolean } }) => {
+          seenFilters.push(opts.filter);
+          if (opts.filter?.includeBackground) {
+            throw new Error("Update the host to use background workspaces.");
+          }
+          return {
+            entries: [{ id: "ws-ok" }],
+            pageInfo: { hasMore: false, nextCursor: null },
+          };
+        },
+      },
+    };
+    const res = await dir.readAllHostsAgents(
+      [{ serverId: "srv-old", label: "old", paseo: olderHostApi as never }],
+      new AbortController().signal,
+    );
+    assert.deepEqual(
+      seenFilters.map((f) => (f ? { ...(f as Record<string, unknown>) } : f)),
+      [{ includeBackground: true }, undefined],
+    );
+    assert.deepEqual(
+      dir.selectWaitingQueue(res, "srv-old").map((a) => a.id),
+      ["worker-1"],
+    );
+
+    const ac = new AbortController();
+    const stalledApi = {
+      agents: {
+        list: async () => ({
+          entries: [{ agent: { id: "a", workspaceId: "ws", pendingPermissions: [{}] } }],
+          pageInfo: { hasMore: false, nextCursor: null },
+        }),
+      },
+      workspaces: {
+        list: () => new Promise<never>(() => {}),
+      },
+    };
+    setTimeout(() => ac.abort(), 20);
+    await assert.rejects(
+      () =>
+        dir.readAllHostsAgents(
+          [{ serverId: "srv-stall", label: "stall", paseo: stalledApi as never }],
+          ac.signal,
+        ),
+      /canceled/,
+    );
+  });
+
   it("throws when every host fails to list agents", async () => {
     const dir = load<DirectoryMod>("client/directory.ts", {
       "../shared/queue": queue,

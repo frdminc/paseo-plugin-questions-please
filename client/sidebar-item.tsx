@@ -84,13 +84,21 @@ function useWaitingCount(host: { id: string; label: string }): number | null {
     queryFn: async ({ signal }) => {
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = undefined;
-      const result = await readAllHostsAgents(targets, signal);
-      if (result.failedServerIds.length > 0 && !signal.aborted) {
+      const scheduleRetry = () => {
+        if (signal.aborted) return;
         retryTimerRef.current = setTimeout(() => {
           retryTimerRef.current = undefined;
           void queryClient.invalidateQueries({ queryKey: COUNT_KEY_PREFIX });
         }, PARTIAL_FAILURE_RETRY_MS);
+      };
+      let result: MultiHostReadResult;
+      try {
+        result = await readAllHostsAgents(targets, signal);
+      } catch (error) {
+        scheduleRetry();
+        throw error;
       }
+      if (result.failedServerIds.length > 0) scheduleRetry();
       return mergeHostWaitingCache(hostCacheRef.current, targets, result, host.id);
     },
     refetchInterval: BACKSTOP_MS,

@@ -2,6 +2,84 @@ import { waitingQueue, type QueueAgent, type QueueWorkspace } from "../shared/qu
 import type { HostTarget, PaseoApi } from "./hosts";
 
 const PAGE_LIMIT = 200;
+const WORKSPACE_LIST_TIMEOUT_MS = 15_000;
+const BACKGROUND_WORKSPACES_GATE = "Update the host to use background workspaces.";
+
+function isBackgroundWorkspacesGate(error: unknown): boolean {
+  const message =
+    typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message: unknown }).message)
+      : String(error);
+  return message === BACKGROUND_WORKSPACES_GATE;
+}
+
+/**
+ * Bound a `workspaces.list()` page by `signal` and `timeoutMs` without passing
+ * unsupported options in `@getpaseo/plugin@0.14.0`.
+ */
+function raceWithSignalAndTimeout<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(new Error("The workspace list request was canceled."));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("The workspace list request was canceled."));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      reject(new Error("The workspace list request timed out."));
+    }, timeoutMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function readWorkspacePages(
+  paseo: PaseoApi,
+  signal: AbortSignal,
+  includeBackground: boolean,
+): Promise<Map<string, QueueWorkspace>> {
+  const active = new Map<string, QueueWorkspace>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (;;) {
+    if (signal.aborted) throw new Error("The workspace list request was canceled.");
+    const page = await raceWithSignalAndTimeout(
+      paseo.workspaces.list({
+        ...(includeBackground ? { filter: { includeBackground: true } } : {}),
+        page: cursor ? { limit: PAGE_LIMIT, cursor } : { limit: PAGE_LIMIT },
+      }),
+      signal,
+      WORKSPACE_LIST_TIMEOUT_MS,
+    );
+    if (signal.aborted) throw new Error("The workspace list request was canceled.");
+    for (const workspace of page.entries) active.set(workspace.id, workspace);
+    if (!page.pageInfo.hasMore) return active;
+    const next = page.pageInfo.nextCursor;
+    if (!next || seenCursors.has(next)) {
+      throw new Error("The workspace list could not finish paging.");
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+}
 
 export interface HostQueueAgent extends QueueAgent {
   serverId: string;
@@ -39,9 +117,10 @@ export async function readAllAgents(paseo: PaseoApi, signal: AbortSignal): Promi
 }
 
 /**
- * Every active workspace on a single host. Returns `null` when the host does not
- * expose `workspaces.list` or the read fails (fail-open so a transient workspace
- * RPC error never hides a real waiting question).
+ * Every active workspace on a single host (including background workspaces when
+ * supported, matching Better Paseo Tasks' gate fallback). Returns `null` when
+ * the host does not expose `workspaces.list` or the read fails (fail-open so a
+ * transient workspace RPC error never hides a real waiting question).
  */
 export async function readActiveWorkspaces(
   paseo: PaseoApi,
@@ -49,24 +128,13 @@ export async function readActiveWorkspaces(
   hostLabel = "host",
 ): Promise<Map<string, QueueWorkspace> | null> {
   if (typeof paseo.workspaces?.list !== "function") return null;
-  const active = new Map<string, QueueWorkspace>();
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
   try {
-    for (;;) {
-      if (signal.aborted) throw new Error("The workspace list request was canceled.");
-      const page = await paseo.workspaces.list({
-        page: cursor ? { limit: PAGE_LIMIT, cursor } : { limit: PAGE_LIMIT },
-      });
-      if (signal.aborted) throw new Error("The workspace list request was canceled.");
-      for (const workspace of page.entries) active.set(workspace.id, workspace);
-      if (!page.pageInfo.hasMore) return active;
-      const next = page.pageInfo.nextCursor;
-      if (!next || seenCursors.has(next)) {
-        throw new Error("The workspace list could not finish paging.");
-      }
-      seenCursors.add(next);
-      cursor = next;
+    try {
+      return await readWorkspacePages(paseo, signal, true);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (!isBackgroundWorkspacesGate(error)) throw error;
+      return await readWorkspacePages(paseo, signal, false);
     }
   } catch (error) {
     if (signal.aborted) throw error;

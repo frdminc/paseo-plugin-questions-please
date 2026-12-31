@@ -101,18 +101,20 @@ function render(api: Web, count: number | null, surface0 = "#181b19") {
       "@tanstack/react-query": { useQuery: () => ({ data: count }), useQueryClient: () => ({}) },
       react: {
         useEffect: () => {},
+        useRef: <T,>(value: T) => ({ current: value }),
         useSyncExternalStore: (_: unknown, snapshot: () => string) => snapshot(),
       },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "react-native": { Text: "Text", View: "View" },
       "../shared/shortcut": shortcut,
       "./web": api,
-      "../shared/queue": {},
-      "./directory": {},
+      "../shared/queue": { dedupeWaitingAgents: (a: unknown[]) => a, waitingQueue: (a: unknown[]) => a },
+      "./directory": { readAllHostsAgents: async () => ({}) },
       "./hosts": {
         useOnlineHosts: () => ({
           targets: [{ serverId: "local", label: "Local", paseo: {} }],
           hostsKey: "local",
+          hostsRevisionKey: "local#1",
         }),
       },
       "./jump": { JUMP_SCREEN_ID: "jump" },

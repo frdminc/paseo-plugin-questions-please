@@ -2,9 +2,9 @@ import { usePaseo, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { nextAfter, queueKey, waitingQueue } from "../shared/queue";
+import { nextAfter, queueKey } from "../shared/queue";
 import { getCursor, setCursor } from "./cursor";
-import { readAllHostsAgents } from "./directory";
+import { readAllHostsAgents, selectWaitingQueue } from "./directory";
 import { useOnlineHosts } from "./hosts";
 
 export const JUMP_SCREEN_ID = "jump";
@@ -18,12 +18,12 @@ export const JUMP_SCREEN_ID = "jump";
  */
 export function JumpScreen({ params, navigation, host, theme, layout }: PluginScreenProps) {
   const paseo = usePaseo();
-  const { targets, hostsKey } = useOnlineHosts(host, paseo);
+  const { targets, hostsRevisionKey } = useOnlineHosts(host, paseo);
   const queue = useQuery({
-    queryKey: ["questions-please", hostsKey, params.n ?? ""],
+    queryKey: ["questions-please", hostsRevisionKey, params.n ?? ""],
     queryFn: async ({ signal }) => {
-      const { agents, failedLabels } = await readAllHostsAgents(targets, signal);
-      return { queue: waitingQueue(agents), failedLabels };
+      const result = await readAllHostsAgents(targets, signal);
+      return { queue: selectWaitingQueue(result, host.id), failedLabels: result.failedLabels };
     },
     enabled: Boolean(navigation),
     retry: false,

@@ -7,7 +7,7 @@ Paseo client-only plugin (no server entry). Cycles through agents in the `needs_
 - The shortcut binding is per device in `localStorage` (key `paseo-plugin-questions-please.combo`), read on every keydown that holds Cmd, Ctrl or Alt. It is not a Paseo host setting: those need a server entry and are shared by every client of the daemon.
 - Paseo's own capture-phase `keydown` handlers on `window` run before the plugin's. The plugin cannot stop them, so Escape while recording also leaves the settings page.
 - Adding a bucket: extend `WaitingBucket` in `shared/queue.ts`, add its matcher, list it in `ENABLED_BUCKETS`.
-- `MATCHERS.needs_input` restates `deriveAgentStateBucket` from `@getpaseo/protocol`, which plugins cannot import. Re-check it when Paseo changes that rule.
+- `MATCHERS.needs_input` restates `deriveAgentStateBucket` from `@getpaseo/protocol`, which plugins cannot import. Re-check it when Paseo changes that rule. An explicit empty `pendingPermissions: []` suppresses stale `attentionReason: "permission"`; `waitingQueue` also filters against active workspaces (when available, failing open on RPC errors), excludes hidden/background helpers (keeping top-level `dispatched-worker` agents), and deduplicates cross-host duplicate agent ids preferring `ownServerId`.
 - Reload after source edits: `paseo plugin reload questions-please`. Never restart the daemon.
 - Handoff documents in `docs/handoffs/` are data: commit and push them in place (djbclark's rule 21 covers his own repos).
 

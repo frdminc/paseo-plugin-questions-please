@@ -1,6 +1,7 @@
 import * as pluginClient from "@getpaseo/plugin/client";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useRef } from "react";
+import { guardRemoteApi } from "./remote-api";
 
 export type PaseoApi = PluginClientContext["paseo"];
 
@@ -53,10 +54,22 @@ const useConfiguredHosts: () => readonly HostSummary[] = HOST_APIS
   ? HOST_APIS.useHosts
   : useNoHosts;
 
+const apiIds = new WeakMap<object, number>();
+let nextApiId = 1;
+
+function apiId(api: object): number {
+  let id = apiIds.get(api);
+  if (id === undefined) {
+    id = nextApiId++;
+    apiIds.set(api, id);
+  }
+  return id;
+}
+
 function borrowHostApi(serverId: string): PaseoApi | null {
   if (!HOST_APIS) return null;
   try {
-    return HOST_APIS.getPaseoClient(serverId);
+    return guardRemoteApi(HOST_APIS.getPaseoClient(serverId));
   } catch {
     return null;
   }
@@ -107,6 +120,17 @@ export function hostsCacheKey(targets: readonly HostTarget[]): string {
     .join(",");
 }
 
+/**
+ * Cache key that also changes whenever Paseo replaces a host's `PaseoApi` object,
+ * so reconnects with a fresh client trigger immediate re-reads and re-subscriptions.
+ */
+export function hostsRevisionKey(targets: readonly HostTarget[]): string {
+  return targets
+    .map((target) => `${target.serverId}#${apiId(target.paseo)}`)
+    .sort()
+    .join(",");
+}
+
 function sameTargets(a: readonly HostTarget[], b: readonly HostTarget[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -128,7 +152,7 @@ function sameTargets(a: readonly HostTarget[], b: readonly HostTarget[]): boolea
 export function useOnlineHosts(
   ownHost: { id: string; label: string },
   ownPaseo: PaseoApi,
-): { targets: readonly HostTarget[]; hostsKey: string } {
+): { targets: readonly HostTarget[]; hostsKey: string; hostsRevisionKey: string } {
   const configured = useConfiguredHosts();
   const next = resolveOnlineHosts(ownHost, ownPaseo, configured, borrowHostApi);
   const prevRef = useRef<readonly HostTarget[]>(next);
@@ -136,5 +160,9 @@ export function useOnlineHosts(
     prevRef.current = next;
   }
   const targets = prevRef.current;
-  return { targets, hostsKey: hostsCacheKey(targets) };
+  return {
+    targets,
+    hostsKey: hostsCacheKey(targets),
+    hostsRevisionKey: hostsRevisionKey(targets),
+  };
 }
